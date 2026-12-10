@@ -129,7 +129,7 @@ func rmCommand() *cli.Command {
 			&cli.BoolFlag{
 				Name:    "force",
 				Aliases: []string{"f"},
-				Usage:   "skip the uncommitted/unpushed check and discard any changes",
+				Usage:   "skip the uncommitted/unpushed check and discard any changes (an unmerged branch is deleted only after asking)",
 			},
 		},
 		Action: func(_ context.Context, cmd *cli.Command) error {

@@ -149,10 +149,15 @@ func IgnoredFiles(mainDir string) ([]string, error) {
 	return files, nil
 }
 
-// BranchDelete runs `git branch -d <branch>` in mainDir. Git's output is
-// returned in the error rather than printed.
-func BranchDelete(mainDir, branch string) error {
-	return run(exec.Command("git", "-C", mainDir, "branch", "-d", "--", branch))
+// BranchDelete runs `git branch -d <branch>` in mainDir — or, with force,
+// `git branch -D`, which deletes it even if it isn't fully merged. Git's
+// output is returned in the error rather than printed.
+func BranchDelete(mainDir, branch string, force bool) error {
+	flag := "-d"
+	if force {
+		flag = "-D"
+	}
+	return run(exec.Command("git", "-C", mainDir, "branch", flag, "--", branch))
 }
 
 // StatusLines returns the `git status --porcelain` lines for the checkout at
@@ -270,17 +275,23 @@ func DiffStat(dir string) (string, error) {
 }
 
 // run runs cmd quietly, so it can't scribble over a progress spinner. On
-// failure, git's combined output (e.g. "error: the branch 'x' is not fully
-// merged") becomes the error message.
+// failure, the first line of git's output becomes the error message, minus
+// its "error:"/"fatal:" prefix — e.g. "the branch 'x' is not fully merged".
+// The rest is advice (with or without a "hint:" prefix, depending on the
+// git version) that callers phrase themselves.
 func run(cmd *exec.Cmd) error {
 	out, err := cmd.CombinedOutput()
-	if err != nil {
-		if msg := strings.TrimSpace(string(out)); msg != "" {
-			return fmt.Errorf("%s", msg)
-		}
-		return err
+	if err == nil {
+		return nil
 	}
-	return nil
+	for _, l := range splitLines(string(out)) {
+		l = strings.TrimPrefix(l, "error: ")
+		l = strings.TrimPrefix(l, "fatal: ")
+		if l = strings.TrimSpace(l); l != "" {
+			return fmt.Errorf("%s", l)
+		}
+	}
+	return err
 }
 
 func splitLines(s string) []string {

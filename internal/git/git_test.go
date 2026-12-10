@@ -82,7 +82,7 @@ func TestWorktreeAddAndRemove_RoundTrip(t *testing.T) {
 	if err := WorktreeRemove(mainDir, dir, false); err != nil {
 		t.Fatalf("WorktreeRemove() error = %v", err)
 	}
-	if err := BranchDelete(mainDir, branch); err != nil {
+	if err := BranchDelete(mainDir, branch, false); err != nil {
 		t.Fatalf("BranchDelete() error = %v", err)
 	}
 }
@@ -230,5 +230,37 @@ func TestUnpushedCommits_SquashMerged(t *testing.T) {
 	got, err = UnpushedCommits(dir, "origin/main")
 	if err != nil || len(got) == 0 {
 		t.Fatalf("with unique commit: UnpushedCommits() = %v, %v; want non-empty", got, err)
+	}
+}
+
+// TestBranchDelete_Unmerged checks that the safe delete refuses an unmerged
+// branch with git's one-line reason (no "error:" prefix or advice), and
+// that force deletes it.
+func TestBranchDelete_Unmerged(t *testing.T) {
+	mainDir := initRepo(t)
+	branch := "feature/unmerged"
+	for _, args := range [][]string{
+		{"checkout", "-q", "-b", branch},
+		{"commit", "--allow-empty", "-q", "-m", "wip"},
+		{"checkout", "-q", "-"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", mainDir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	err := BranchDelete(mainDir, branch, false)
+	if err == nil {
+		t.Fatal("BranchDelete(force=false) error = nil, want refusal for an unmerged branch")
+	}
+	if msg := err.Error(); !strings.Contains(msg, "not fully merged") || strings.Contains(msg, "\n") || strings.HasPrefix(msg, "error:") {
+		t.Fatalf("BranchDelete(force=false) error = %q, want git's one-line reason", msg)
+	}
+
+	if err := BranchDelete(mainDir, branch, true); err != nil {
+		t.Fatalf("BranchDelete(force=true) error = %v", err)
+	}
+	if RefExists(mainDir, "refs/heads/"+branch) {
+		t.Fatal("branch still exists after BranchDelete(force=true)")
 	}
 }

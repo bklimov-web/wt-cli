@@ -26,3 +26,22 @@ func TestRun_NonTerminalPrintsLabelAndReturnsError(t *testing.T) {
 		t.Fatalf("output = %q", got)
 	}
 }
+
+func TestTruncate(t *testing.T) {
+	tests := []struct {
+		in   string
+		n    int
+		want string
+	}{
+		{"short", 10, "short"},
+		{"exactly", 7, "exactly"},
+		{"deleting files", 8, "deletin…"},
+		{"ветка-длинная", 6, "ветка…"},
+		{"x", 0, ""},
+	}
+	for _, tt := range tests {
+		if got := truncate(tt.in, tt.n); got != tt.want {
+			t.Errorf("truncate(%q, %d) = %q, want %q", tt.in, tt.n, got, tt.want)
+		}
+	}
+}

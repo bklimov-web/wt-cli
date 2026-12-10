@@ -146,6 +146,12 @@ func List(mainDir string, w io.Writer) error {
 // commits, they're listed first and the user chooses whether to inspect,
 // open it in the editor, force-delete, or cancel; force skips that check
 // and discards them. Status messages are written to w.
+//
+// The branch is deleted with `git branch -D` once that check has run (it
+// came back clean, or the user chose to force-delete), since nothing it
+// holds is lost or the user agreed to lose it. Under force the check never
+// ran, so the safe `git branch -d` is tried first and, if git refuses, the
+// user is asked whether to delete the branch anyway.
 func Remove(cfg config.Config, mainDir, name string, force bool, w io.Writer) error {
 	entries, err := git.WorktreeList(mainDir)
 	if err != nil {
@@ -180,6 +186,8 @@ func Remove(cfg config.Config, mainDir, name string, force bool, w io.Writer) er
 		}
 	}
 
+	// branchSafe: the unsaved-work check has cleared deleting the branch.
+	branchSafe := false
 	if !force {
 		dirty, err := reviewUnsaved(cfg, mainDir, target, name, w)
 		if err != nil {
@@ -191,7 +199,9 @@ func Remove(cfg config.Config, mainDir, name string, force bool, w io.Writer) er
 			return nil
 		case reviewForce:
 			force = true
+			branchSafe = true
 		default: // reviewClean: nothing at risk, plain confirmation
+			branchSafe = true
 			ok, err := picker.Confirm(fmt.Sprintf("Remove worktree %q (branch %s)?", name, target.Branch))
 			if err != nil {
 				return err
@@ -203,17 +213,13 @@ func Remove(cfg config.Config, mainDir, name string, force bool, w io.Writer) er
 		}
 	}
 
-	if err := progress.Run(w, "deleting files in "+target.Path, func() error {
+	if err := progress.Run(w, "deleting files of "+name, func() error {
 		return git.WorktreeRemove(mainDir, target.Path, force)
 	}); err != nil {
 		return err
 	}
 	if target.Branch != "" && target.Branch != git.DetachedBranch {
-		if err := progress.Run(w, "deleting branch "+target.Branch, func() error {
-			return git.BranchDelete(mainDir, target.Branch)
-		}); err != nil {
-			fmt.Fprintf(w, "wt: WARNING could not delete branch %s:\n%v\n", target.Branch, err)
-		}
+		deleteBranch(mainDir, target.Branch, branchSafe, w)
 	}
 	if err := progress.Run(w, "pruning worktree metadata", func() error {
 		return git.WorktreePrune(mainDir)
@@ -223,6 +229,35 @@ func Remove(cfg config.Config, mainDir, name string, force bool, w io.Writer) er
 
 	fmt.Fprintf(w, "wt: removed %s\n", name)
 	return nil
+}
+
+// deleteBranch deletes branch — outright if safe, otherwise with `git branch
+// -d`, asking before forcing it if git refuses (e.g. not fully merged). A
+// branch it can't or isn't allowed to delete is reported on w and kept.
+func deleteBranch(mainDir, branch string, safe bool, w io.Writer) {
+	label := "deleting branch " + branch
+	err := progress.Run(w, label, func() error {
+		return git.BranchDelete(mainDir, branch, safe)
+	})
+	if err == nil {
+		return
+	}
+
+	reason := strings.TrimSuffix(err.Error(), ".")
+	ok, promptErr := picker.Confirm(fmt.Sprintf("%s. Delete branch %s anyway?", reason, branch))
+	if promptErr != nil { // no terminal, or the prompt was interrupted
+		fmt.Fprintf(w, "wt: WARNING kept the branch: %v\n     to delete it anyway: git branch -D %s\n", err, branch)
+		return
+	}
+	if !ok {
+		fmt.Fprintf(w, "wt: kept branch %s\n", branch)
+		return
+	}
+	if err := progress.Run(w, label, func() error {
+		return git.BranchDelete(mainDir, branch, true)
+	}); err != nil {
+		fmt.Fprintf(w, "wt: WARNING kept the branch: %v\n", err)
+	}
 }
 
 type reviewResult int

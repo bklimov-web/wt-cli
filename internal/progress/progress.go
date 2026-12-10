@@ -9,6 +9,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/charmbracelet/x/term"
 )
 
 var frames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
@@ -20,10 +22,18 @@ const interval = 80 * time.Millisecond
 // replaced by "✓ label" or "✗ label", so a finished step stays visible.
 // Elsewhere it prints "wt: label..." once up front. fn must not write to
 // the terminal itself; return its output in the error instead.
+//
+// The animated line is cut to the terminal's width: "\r" only rewinds the
+// last row, so a line that wrapped would leave a stale copy on every frame.
 func Run(w io.Writer, label string, fn func() error) error {
-	if !isTerminal(w) {
+	f, ok := w.(*os.File)
+	if !ok || !term.IsTerminal(f.Fd()) {
 		fmt.Fprintf(w, "wt: %s...\n", label)
 		return fn()
+	}
+	width, _, err := term.GetSize(f.Fd())
+	if err != nil || width <= 0 {
+		width = 80
 	}
 
 	done := make(chan struct{})
@@ -34,7 +44,8 @@ func Run(w io.Writer, label string, fn func() error) error {
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		for i := 0; ; i++ {
-			fmt.Fprintf(w, "\r\033[Kwt: %s %s...", frames[i%len(frames)], label)
+			line := fmt.Sprintf("wt: %s %s...", frames[i%len(frames)], label)
+			fmt.Fprintf(w, "\r\033[K%s", truncate(line, width-1))
 			select {
 			case <-done:
 				return
@@ -43,7 +54,7 @@ func Run(w io.Writer, label string, fn func() error) error {
 		}
 	}()
 
-	err := fn()
+	err = fn()
 	close(done)
 	wg.Wait()
 
@@ -55,12 +66,14 @@ func Run(w io.Writer, label string, fn func() error) error {
 	return err
 }
 
-// isTerminal reports whether w is a character device such as a TTY.
-func isTerminal(w io.Writer) bool {
-	f, ok := w.(*os.File)
-	if !ok {
-		return false
+// truncate cuts s to at most n runes, ending it with "…" if it was cut.
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
 	}
-	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	if n < 1 {
+		return ""
+	}
+	return string(r[:n-1]) + "…"
 }
