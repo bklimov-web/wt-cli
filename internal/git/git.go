@@ -114,24 +114,20 @@ func WorktreeList(mainDir string) ([]Worktree, error) {
 }
 
 // WorktreeRemove runs `git worktree remove <dir>` in mainDir. With force it
-// also discards modified and untracked files.
+// also discards modified and untracked files. Git's output is returned in
+// the error rather than printed.
 func WorktreeRemove(mainDir, dir string, force bool) error {
 	args := []string{"-C", mainDir, "worktree", "remove"}
 	if force {
 		args = append(args, "--force")
 	}
-	cmd := exec.Command("git", append(args, "--", dir)...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return run(exec.Command("git", append(args, "--", dir)...))
 }
 
-// WorktreePrune runs `git worktree prune` in mainDir.
+// WorktreePrune runs `git worktree prune` in mainDir. Git's output is
+// returned in the error rather than printed.
 func WorktreePrune(mainDir string) error {
-	cmd := exec.Command("git", "-C", mainDir, "worktree", "prune")
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return run(exec.Command("git", "-C", mainDir, "worktree", "prune"))
 }
 
 // IgnoredFiles returns paths mainDir's gitignore rules ignore, relative to
@@ -153,12 +149,10 @@ func IgnoredFiles(mainDir string) ([]string, error) {
 	return files, nil
 }
 
-// BranchDelete runs `git branch -d <branch>` in mainDir.
+// BranchDelete runs `git branch -d <branch>` in mainDir. Git's output is
+// returned in the error rather than printed.
 func BranchDelete(mainDir, branch string) error {
-	cmd := exec.Command("git", "-C", mainDir, "branch", "-d", "--", branch)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return run(exec.Command("git", "-C", mainDir, "branch", "-d", "--", branch))
 }
 
 // StatusLines returns the `git status --porcelain` lines for the checkout at
@@ -273,6 +267,20 @@ func DiffStat(dir string) (string, error) {
 		return "", fmt.Errorf("git diff: %w", err)
 	}
 	return strings.TrimRight(string(out), "\n"), nil
+}
+
+// run runs cmd quietly, so it can't scribble over a progress spinner. On
+// failure, git's combined output (e.g. "error: the branch 'x' is not fully
+// merged") becomes the error message.
+func run(cmd *exec.Cmd) error {
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return fmt.Errorf("%s", msg)
+		}
+		return err
+	}
+	return nil
 }
 
 func splitLines(s string) []string {

@@ -16,6 +16,7 @@ import (
 	"github.com/bklimov-web/wt-cli/internal/git"
 	"github.com/bklimov-web/wt-cli/internal/installer"
 	"github.com/bklimov-web/wt-cli/internal/picker"
+	"github.com/bklimov-web/wt-cli/internal/progress"
 )
 
 // Dir resolves the base directory (parent of all worktrees for this repo)
@@ -180,7 +181,6 @@ func Remove(cfg config.Config, mainDir, name string, force bool, w io.Writer) er
 	}
 
 	if !force {
-		fmt.Fprintln(w, "wt: checking for unsaved work...")
 		dirty, err := reviewUnsaved(cfg, mainDir, target, name, w)
 		if err != nil {
 			return err
@@ -203,16 +203,21 @@ func Remove(cfg config.Config, mainDir, name string, force bool, w io.Writer) er
 		}
 	}
 
-	fmt.Fprintf(w, "wt: removing %s...\n", target.Path)
-	if err := git.WorktreeRemove(mainDir, target.Path, force); err != nil {
+	if err := progress.Run(w, "deleting files in "+target.Path, func() error {
+		return git.WorktreeRemove(mainDir, target.Path, force)
+	}); err != nil {
 		return err
 	}
 	if target.Branch != "" && target.Branch != git.DetachedBranch {
-		if err := git.BranchDelete(mainDir, target.Branch); err != nil {
-			fmt.Fprintf(w, "wt: WARNING could not delete branch %s: %v\n     it still has unmerged commits; to delete it anyway: git branch -D %s\n", target.Branch, err, target.Branch)
+		if err := progress.Run(w, "deleting branch "+target.Branch, func() error {
+			return git.BranchDelete(mainDir, target.Branch)
+		}); err != nil {
+			fmt.Fprintf(w, "wt: WARNING could not delete branch %s:\n%v\n", target.Branch, err)
 		}
 	}
-	if err := git.WorktreePrune(mainDir); err != nil {
+	if err := progress.Run(w, "pruning worktree metadata", func() error {
+		return git.WorktreePrune(mainDir)
+	}); err != nil {
 		fmt.Fprintf(w, "wt: WARNING prune failed: %v\n", err)
 	}
 
@@ -247,12 +252,17 @@ func reviewUnsaved(cfg config.Config, mainDir string, target git.Worktree, name 
 		"Cancel",
 	}
 
-	status, err := git.StatusLines(target.Path)
-	if err != nil {
+	var status, unpushed []string
+	if err := progress.Run(w, "checking for uncommitted changes", func() (err error) {
+		status, err = git.StatusLines(target.Path)
+		return err
+	}); err != nil {
 		return reviewCancel, err
 	}
-	unpushed, err := git.UnpushedCommits(target.Path, defaultRef(mainDir))
-	if err != nil {
+	if err := progress.Run(w, "checking for unpushed commits", func() (err error) {
+		unpushed, err = git.UnpushedCommits(target.Path, defaultRef(mainDir))
+		return err
+	}); err != nil {
 		return reviewCancel, err
 	}
 	if len(status) == 0 && len(unpushed) == 0 {
